@@ -26,9 +26,13 @@ Bug-fix release: hotkeys on Russian and Ukrainian layouts, and a clipboard that 
   image or file was gone afterwards. Now they are saved and restored with their other formats. Redundant encodings of
   the same picture are left out, because some apps need seconds to produce them.
 - The clipboard is no longer cleared before the copy. If nothing is selected, it isn't touched at all.
-- If you copy something else before the restore, your new copy stays, also in the same app. Pressing the hotkey twice quickly keeps the
-  original content, and quitting Utter restores it too.
+- If you copy something else before the restore, your new copy stays, also in the same app. Pressing the hotkey
+  twice quickly keeps the original content, and quitting Utter restores it too.
 - A selected image is no longer mistaken for "nothing selected"; Utter says that there is no text to read.
+
+### Memory
+- Utter reserves about 640 MB less memory (measured on a CPU with 20 threads). numpy's math library set aside buffers
+  for every CPU thread, and Utter never used them. The RAM really in use stays the same.
 
 ### Build / repo
 - `scripts/check_package.py` checks that every module is in git and in the built exe. Tag `v3.0.1` was missing
