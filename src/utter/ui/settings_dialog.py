@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from utter.hotkeys import HotkeyParseError, resolve_hotkey
+from utter.hotkeys import HotkeyParseError, needs_modifier, resolve_hotkey
 from utter.models.download import DownloadCancelled, delete_model, dir_size_mb, download_model
 from utter.models.registry import MODELS, ModelSpec, is_installed
 from utter.settings import HOTKEY_LABELS, Settings
@@ -401,6 +401,12 @@ class SettingsDialog(QDialog):
                     key = resolve_hotkey(text)
                 except HotkeyParseError as exc:
                     return f"Hotkey for “{HOTKEY_LABELS[attr]}”: {exc}"
+                saved = QKeySequence(getattr(s.hotkeys, attr))
+                if needs_modifier(text) and edit.keySequence() != saved:
+                    return (
+                        f"Hotkey for “{HOTKEY_LABELS[attr]}”: “{text}” would stop working in every "
+                        "other app. Add Ctrl, Alt or Win, or use Ins or an F key."
+                    )
                 if key in seen:
                     return f"“{text}” is assigned twice ({seen[key]} and {HOTKEY_LABELS[attr]})."
                 seen[key] = HOTKEY_LABELS[attr]

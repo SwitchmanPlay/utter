@@ -188,6 +188,18 @@ def resolve_hotkey(seq: str):
     return _default_backend().resolve(seq)
 
 
+# Rarely needed for anything else, so they may be hotkeys on their own.
+_FREE_KEYS = {"<insert>", "<pause>", "<scroll_lock>", "<print_screen>"}
+_FREE_KEYS |= {f"<f{n}>" for n in range(1, 25)}
+
+
+def needs_modifier(seq: str) -> bool:
+    """True for typing and navigation keys without Ctrl, Alt or Win. A registered hotkey is taken
+    away from every app, so a bare "A" or Esc could no longer be used anywhere."""
+    mods, key = _parse(seq)
+    return key not in _FREE_KEYS and not {"<ctrl>", "<alt>", "<cmd>"}.intersection(mods)
+
+
 def describe_failures(names: Iterable[str], seqs: Iterable[str], errors: Iterable[str | None]) -> str:
     """One message for the user about all hotkeys that don't work ("" = all fine)."""
     parts = []

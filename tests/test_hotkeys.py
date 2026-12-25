@@ -13,10 +13,13 @@ from utter.hotkeys import (
     altgr_text,
     copy_events,
     describe_failures,
+    needs_modifier,
     parse_hotkey,
     qt_to_pynput,
     stuck_keys,
 )
+from utter.settings import Hotkeys
+
 CTRL_ALT = MOD_CTRL | MOD_ALT
 
 
@@ -258,3 +261,24 @@ def test_nothing_stays_down_wherever_the_copy_stops(down):
             (pressed.discard if release else pressed.add)(vk)
         assert pressed <= down, sent
     assert stuck_keys(events, down) == [] and pressed == down
+
+
+# ---- keys that must not be taken from every app ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "seq",
+    ["A", "Shift+A", "К", "7", "/", "€", "Space", "Shift+Space", "Return", "Enter", "Esc", "Tab",
+     "Backspace", "Del", "Left", "Up", "Home", "End", "PgUp", "PgDown", "CapsLock"],
+)
+def test_typing_keys_need_a_modifier(seq):
+    assert needs_modifier(seq)
+    for modifier in ("Ctrl", "Alt", "Meta"):
+        assert not needs_modifier(f"{modifier}+{seq}")
+
+
+@pytest.mark.parametrize(
+    "seq", ["Ins", "F1", "F24", "Shift+F5", "Pause", "ScrollLock", "PrintScreen", *vars(Hotkeys()).values()]
+)
+def test_other_keys_work_alone(seq):
+    assert not needs_modifier(seq)

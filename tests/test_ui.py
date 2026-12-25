@@ -127,6 +127,28 @@ def test_duplicate_in_the_dialog_changes_nothing(app, dialog, warnings):
     assert app.settings.hotkeys == Settings().hotkeys
 
 
+def test_new_hotkey_on_a_typing_key_is_refused(app, dialog, warnings):
+    dialog.hk_edits["stop"].setKeySequence(QKeySequence("Esc"))
+    assert not dialog._apply()
+    assert len(warnings) == 1 and "Stop" in warnings[0] and "Ctrl, Alt or Win" in warnings[0]
+    assert app.settings.hotkeys == Settings().hotkeys
+    dialog.hk_edits["stop"].setKeySequence(QKeySequence("Ins"))
+    assert dialog._apply() and app.settings.hotkeys.stop == "Ins"
+
+
+def test_saved_hotkey_on_a_typing_key_stays(app, qapp, warnings, monkeypatch):
+    monkeypatch.setattr(app.settings, "save", lambda: None)
+    monkeypatch.setattr(settings_dialog, "list_output_devices", lambda: [])
+    app.settings.hotkeys.stop = "esc"  # edited by hand
+    dlg = SettingsDialog(app.settings)
+    assert dlg._apply() and warnings == []
+    app.apply_hotkeys()
+    assert "Esc" in app.hotkeys.active
+    dlg.hk_edits["read_clipboard"].setKeySequence(QKeySequence("Tab"))
+    assert not dlg._apply()
+    dlg.deleteLater()
+
+
 def focus(edit, gained):
     kind = QEvent.Type.FocusIn if gained else QEvent.Type.FocusOut
     QApplication.sendEvent(edit, QFocusEvent(kind, Qt.FocusReason.MouseFocusReason))
