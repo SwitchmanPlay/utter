@@ -13,14 +13,20 @@ Bug-fix release: hotkeys on Russian and Ukrainian layouts, and a clipboard that 
 - **Changed:** hotkeys match exactly. `Ctrl+Alt+Shift+R` no longer triggers `Ctrl+Alt+R`.
 - **Changed:** the key press no longer reaches the app in front. While a hotkey field in the settings has the focus,
   the hotkeys are paused so that you can type them.
+- **Changed:** new hotkeys on typing and navigation keys (letters, digits, punctuation, Space, Enter, Esc, Tab, arrows,
+  ...) need `Ctrl`, `Alt` or `Win`, because the key would stop working everywhere else. `Ins`, F-keys, `Pause`,
+  `ScrollLock` and `PrintScreen` may stand alone. Hotkeys you already saved are kept.
+- Keeping `Ctrl+Alt+R` pressed no longer risks typing "r" over the selection: the modifiers released for the copy
+  are pressed again right after it.
 - AltGr still types its character: AltGr+U gives "ґ" on a Ukrainian layout instead of opening Utter.
 - pynput is no longer used on Windows.
 
 ### Clipboard
 - **Images, files and formatting come back.** *Read selection* only kept the text of your clipboard, so a copied
-  image or file was gone afterwards. Now every format is saved and restored.
+  image or file was gone afterwards. Now they are saved and restored with their other formats. Redundant encodings of
+  the same picture are left out, because some apps need seconds to produce them.
 - The clipboard is no longer cleared before the copy. If nothing is selected, it isn't touched at all.
-- If you copy something else before the restore, your new copy stays. Pressing the hotkey twice quickly keeps the
+- If you copy something else before the restore, your new copy stays, also in the same app. Pressing the hotkey twice quickly keeps the
   original content, and quitting Utter restores it too.
 - A selected image is no longer mistaken for "nothing selected"; Utter says that there is no text to read.
 

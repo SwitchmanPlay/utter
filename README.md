@@ -106,6 +106,8 @@ Change them under **Tools › Settings › Hotkeys**.
 - They match exactly. `Ctrl+Alt+Shift+R` does not trigger `Ctrl+Alt+R`, and the app in front no longer sees the key press.
 - Windows gives a hotkey to one app only. If another app already has it, or you assigned a key twice, Utter names
   the action in a tray notification and in the status line. The other hotkeys keep working.
+- New hotkeys on typing and navigation keys (letters, digits, Space, Esc, arrows, ...) need `Ctrl`, `Alt` or `Win`,
+  because no other app gets the key any more. `Ins`, `F1`–`F24`, `Pause`, `ScrollLock` and `PrintScreen` work alone.
 - AltGr counts as `Ctrl+Alt` on Windows. If right Alt + the key types a character on the active layout (AltGr+U is
   "ґ" on a Ukrainian one), Utter types that character instead of running the hotkey. Left `Ctrl+Alt` still works.
 
@@ -145,10 +147,10 @@ lint and the tests.
 # (a test checks that they agree), update CHANGELOG.md, then:
 git add -A
 git commit -m "v3.1.0"
+.\scripts\build_windows.ps1 -Installer   # runs the tests and the package check; go on only if it succeeds
 git tag v3.1.0
 git push
 git push --tags
-.\scripts\build_windows.ps1 -Installer
 gh release create v3.1.0 dist\Utter-3.1.0-Setup.exe dist\Utter-3.1.0-portable.zip --notes-file CHANGELOG.md
 ```
 
@@ -157,14 +159,15 @@ gh release create v3.1.0 dist\Utter-3.1.0-Setup.exe dist\Utter-3.1.0-portable.zi
 There is no reliable cross-app API for "give me the selected text" on Windows, so Utter goes
 through the clipboard:
 
-1. Save the clipboard with all its formats: text, HTML, images, copied files.
-2. Release the modifiers you are holding and send `Ctrl+C` to the app in front.
+1. Save the clipboard: text, HTML, RTF, images, copied files and the app's own formats.
+2. Release the modifiers you are holding, send `Ctrl+C` to the app in front and press them again.
 3. Wait up to 0.8 s for the clipboard to change, then read the text aloud.
 4. Put the saved clipboard back about 250 ms later, unless you copied something else in the meantime.
 
 If nothing was selected, the clipboard is not touched and Utter reads the text that is already in it. If the
 selection has no text (an image, for example), it tells you so. A few formats that only make sense inside the app that
-copied them (private formats, OLE links) can't be saved.
+copied them (private formats, OLE links) can't be saved. If a picture is offered in many encodings, only the bitmap and
+usually the PNG are kept, and extra formats that take the other app longer than about 0.3 s are left out.
 
 Apps that block `Ctrl+C` (some terminals, some Electron apps with custom bindings) and apps running as
 administrator will not work with the selection hotkey — copy manually and use `Ctrl+Alt+C`.
