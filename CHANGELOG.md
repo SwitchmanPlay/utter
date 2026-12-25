@@ -5,9 +5,10 @@
 Bug-fix release: hotkeys on Russian and Ukrainian layouts, and a clipboard that survives *Read selection*.
 
 ### Hotkeys
-- **They work on every keyboard layout.** Utter compared the typed character, so with a Russian or Ukrainian layout
-  active `Ctrl+Alt+R` arrived as `Ctrl+Alt+К` and nothing happened. The simulated `Ctrl+C` had the same problem.
-  Both now use key codes (`RegisterHotKey` and `SendInput`). Saved hotkeys keep working.
+- **They work on every keyboard layout.** Utter compared characters, using the layout that was active when it
+  started. Started on a Russian or Ukrainian layout, it took `Ctrl+Alt+R` for `Ctrl+Alt+К` and did nothing. The simulated
+  `Ctrl+C` also looked for the letter "c". Both now use key codes (`RegisterHotKey` and `SendInput`). Saved hotkeys keep
+  working.
 - **Conflicts are reported.** If another app already uses a hotkey, or the same key is assigned twice, a tray
   notification, the status line and the settings dialog name the action. The other hotkeys keep working.
 - **Changed:** hotkeys match exactly. `Ctrl+Alt+Shift+R` no longer triggers `Ctrl+Alt+R`.
@@ -16,6 +17,7 @@ Bug-fix release: hotkeys on Russian and Ukrainian layouts, and a clipboard that 
 - **Changed:** new hotkeys on typing and navigation keys (letters, digits, punctuation, Space, Enter, Esc, Tab, arrows,
   ...) need `Ctrl`, `Alt` or `Win`, because the key would stop working everywhere else. `Ins`, F-keys, `Pause`,
   `ScrollLock` and `PrintScreen` may stand alone. Hotkeys you already saved are kept.
+- Holding a hotkey fires it once.
 - Keeping `Ctrl+Alt+R` pressed no longer risks typing "r" over the selection: the modifiers released for the copy
   are pressed again right after it.
 - AltGr still types its character: AltGr+U gives "ґ" on a Ukrainian layout instead of opening Utter.

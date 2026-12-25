@@ -26,7 +26,8 @@ from utter.hotkeys import (
 log = logging.getLogger(__name__)
 
 MOD_NOREPEAT = 0x4000
-WM_QUIT, WM_USER, WM_HOTKEY = 0x0012, 0x0400, 0x0312
+WM_QUIT, WM_TIMER, WM_USER, WM_HOTKEY = 0x0012, 0x0113, 0x0400, 0x0312
+HELD_CHECK_MS = 20
 ERROR_HOTKEY_ALREADY_REGISTERED = 1409
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 1, 2, 4
 VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL, VK_RMENU = 0x10, 0x11, 0x12, 0x14, 0xA5
@@ -78,6 +79,8 @@ _declare(user32, "UnregisterHotKey", w.BOOL, w.HWND, ctypes.c_int)
 _declare(user32, "PeekMessageW", w.BOOL, ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT, w.UINT)
 _declare(user32, "GetMessageW", w.BOOL, ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT)
 _declare(user32, "PostThreadMessageW", w.BOOL, w.DWORD, w.UINT, w.WPARAM, w.LPARAM)
+_declare(user32, "SetTimer", ctypes.c_size_t, w.HWND, ctypes.c_size_t, w.UINT, ctypes.c_void_p)
+_declare(user32, "KillTimer", w.BOOL, w.HWND, ctypes.c_size_t)
 _declare(user32, "GetKeyboardLayoutList", ctypes.c_int, ctypes.c_int, ctypes.POINTER(w.HKL))
 _declare(user32, "GetKeyboardLayout", w.HKL, w.DWORD)
 _declare(user32, "GetForegroundWindow", w.HWND)
@@ -177,12 +180,27 @@ class NativeHotkeys:
                         errors[i] = _register_error(ctypes.get_last_error())
             finally:
                 ready.set()
+            # MOD_NOREPEAT forgets that a key is held once send_copy() has typed another one, so
+            # remember it here until the key is up. Otherwise holding the hotkey reads twice.
+            held: set[int] = set()
+            timer = 0
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == WM_HOTKEY and msg.wParam in registered:
+                if msg.message == WM_HOTKEY and msg.wParam in registered and msg.wParam not in held:
+                    held.add(msg.wParam)
+                    timer = timer or user32.SetTimer(None, 0, HELD_CHECK_MS, None)
                     _fire(*items[msg.wParam - 1])
+                elif msg.message == WM_TIMER:
+                    held = {i for i in held if _is_down(items[i - 1][0].vk)}
+                    if not held:
+                        user32.KillTimer(None, timer)
+                        timer = 0
         finally:
             for hotkey_id in registered:
                 user32.UnregisterHotKey(None, hotkey_id)
+
+
+def _is_down(vk: int) -> bool:
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
 def _register_error(code: int) -> str:
@@ -193,10 +211,9 @@ def _register_error(code: int) -> str:
 
 def _fire(key: Hotkey, callback: Callable[[], None]) -> None:
     try:
-        right_alt = bool(user32.GetAsyncKeyState(VK_RMENU) & 0x8000)
         text = altgr_text(
             key.mods,
-            right_alt,
+            _is_down(VK_RMENU),
             lambda: text_with_altgr(
                 key.vk,
                 bool(key.mods & MOD_SHIFT),
@@ -235,7 +252,7 @@ def type_text(text: str) -> None:
 
 
 def _held_modifiers() -> set[int]:
-    return {vk for vk in MODIFIER_VKS if user32.GetAsyncKeyState(vk) & 0x8000}
+    return {vk for vk in MODIFIER_VKS if _is_down(vk)}
 
 
 def _key_input(vk: int, release: bool, hkl: int | None) -> KEYBDINPUT:

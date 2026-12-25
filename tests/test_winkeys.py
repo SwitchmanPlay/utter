@@ -3,6 +3,7 @@ and the registered hotkeys use all four modifiers plus F23/F24."""
 
 import sys
 import threading
+import time
 import types
 
 import pytest
@@ -135,6 +136,24 @@ def test_hotkey_message_calls_the_right_callback(native):
     winkeys.user32.PostThreadMessageW(native[0]._thread_id, winkeys.WM_HOTKEY, 2, 0)
     assert done.wait(2)
     assert calls == ["F24"]
+
+
+def test_holding_the_hotkey_fires_once(native, monkeypatch):
+    down, fired = {0x87}, []  # F24 is held
+    monkeypatch.setattr(winkeys, "_is_down", lambda vk: vk in down)
+
+    def press():
+        winkeys.user32.PostThreadMessageW(native[0]._thread_id, winkeys.WM_HOTKEY, 2, 0)
+        time.sleep(0.1)
+
+    native[0].start([(F23, lambda: None), (F24, lambda: fired.append(1))])
+    press()
+    press()
+    assert len(fired) == 1
+    down.clear()
+    time.sleep(0.1)
+    press()
+    assert len(fired) == 2
 
 
 # ---- AltGr and typing, with a fake user32 --------------------------------------
