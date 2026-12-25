@@ -3,7 +3,7 @@
 
 #define MyAppName "Utter"
 #ifndef MyAppVersion
-  #define MyAppVersion "3.0.1"
+  #define MyAppVersion "3.1.0"
 #endif
 #define MyAppPublisher "Danylo Prokhorenko"
 #define MyAppURL "https://github.com/SwitchmanPlay/utter"
