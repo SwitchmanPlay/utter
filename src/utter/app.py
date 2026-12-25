@@ -6,7 +6,6 @@ import logging
 import os
 import sys
 import threading
-import time
 from functools import partial
 from logging.handlers import RotatingFileHandler
 
@@ -19,6 +18,7 @@ from utter import APP_ID, APP_NAME, __version__
 from utter.hotkeys import HotkeyManager, describe_failures, send_copy
 from utter.models.registry import ModelSpec, default_model, get_model, installed_models
 from utter.paths import app_data_dir, log_file, resource_path
+from utter.selection import SelectionReader
 from utter.settings import HOTKEY_LABELS, Settings
 from utter.tts import speaker as spk
 from utter.tts.engine import EngineCache
@@ -63,8 +63,13 @@ class UtterApp(QObject):
         self._bridge = _HotkeyBridge()
         self._settings_dialog: SettingsDialog | None = None
         self._current_text: str = ""
-        self._saved_clip: str | None = None
-        self._copy_deadline: float = 0.0
+        self.selection = SelectionReader(
+            _system_clipboard(qapp),
+            send_copy,
+            QTimer.singleShot,
+            self.speak,
+            lambda problem: self.tray.notify(APP_NAME, problem),
+        )
         self._hotkey_problems: str = ""
         self._wire()
         self._apply_autostart()
@@ -237,40 +242,7 @@ class UtterApp(QObject):
 
     def read_selection(self) -> None:
         """Hotkey flow: copy the foreground selection, read it, restore the clipboard."""
-        clip = self.qapp.clipboard()
-        self._saved_clip = clip.text()
-        clip.clear()
-        try:
-            send_copy()
-        except Exception as exc:
-            log.warning("send_copy failed: %s", exc)
-            self.read_clipboard()
-            return
-        # Poll instead of a single fixed wait: browsers and Electron apps can take well over
-        # 200 ms to service Ctrl+C, which made the hotkey silently fall back to the old
-        # clipboard content ("it reads the previous text").
-        self._copy_deadline = time.monotonic() + 0.8
-        QTimer.singleShot(60, self._after_copy)
-
-    def _after_copy(self) -> None:
-        clip = self.qapp.clipboard()
-        text = clip.text()
-        if not text.strip() and time.monotonic() < self._copy_deadline:
-            QTimer.singleShot(50, self._after_copy)
-            return
-        saved = self._saved_clip
-        self._saved_clip = None
-        if not text.strip():
-            # Nothing was selected -> fall back to what was in the clipboard before
-            if saved:
-                clip.setText(saved)
-                self.speak(saved)
-            else:
-                self.tray.notify(APP_NAME, "Select some text first, then press the hotkey.")
-            return
-        if saved is not None:
-            QTimer.singleShot(250, lambda: clip.setText(saved))
-        self.speak(text)
+        self.selection.read()
 
     def preview_model(self, model_id: str) -> None:
         spec = get_model(model_id)
@@ -450,6 +422,7 @@ class UtterApp(QObject):
         self.qapp.quit()
 
     def _shutdown(self) -> None:
+        self.selection.shutdown()
         self.window.persist()
         self.settings.save()
         self.overlay.hide()
@@ -473,6 +446,16 @@ def _autostart_registered() -> bool:
 
 
 # --------------------------------------------------------------------------- bootstrap
+
+
+def _system_clipboard(qapp: QApplication):
+    if sys.platform == "win32":
+        from utter.clipboard import WinClipboard
+
+        return WinClipboard()
+    from utter.ui.qt_clipboard import QtClipboard
+
+    return QtClipboard(qapp.clipboard())
 
 
 def _load_icon() -> QIcon:

@@ -9,14 +9,16 @@ import pytest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QFocusEvent, QKeySequence
+from PySide6.QtCore import QEvent, QMimeData, Qt, QTimer, QUrl
+from PySide6.QtGui import QFocusEvent, QImage, QKeySequence
 from PySide6.QtWidgets import QApplication
 
 from utter.app import UtterApp
 from utter.hotkeys import ALREADY_USED, HotkeyManager, qt_to_pynput
+from utter.selection import SelectionReader
 from utter.settings import Settings
 from utter.ui import settings_dialog
+from utter.ui.qt_clipboard import QtClipboard
 from utter.ui.settings_dialog import SettingsDialog
 
 
@@ -163,3 +165,50 @@ def test_real_focus_changes_pause_and_resume(app, dialog, qapp):
     dialog.tabs.setCurrentIndex(0)
     qapp.processEvents()
     assert not app.hotkeys.paused
+
+
+# ---- the Qt clipboard used outside Windows (offscreen: private to this process) -----------
+
+
+def mime(**content):
+    data = QMimeData()
+    if "text" in content:
+        data.setText(content["text"])
+        data.setData("application/x-custom", b"\x00\x01")
+    if "image" in content:
+        data.setImageData(content["image"])
+    if "urls" in content:
+        data.setUrls(content["urls"])
+    return data
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        {"text": "old"},
+        {"image": QImage(b"\x01\x02\x03\xff" * 16, 4, 4, QImage.Format.Format_RGB32)},
+        {"urls": [QUrl("file:///a.txt")]},
+        {},
+    ],
+    ids=lambda content: next(iter(content), "empty"),
+)
+def test_read_selection_restores_the_qt_clipboard(qapp, original):
+    clip = qapp.clipboard()
+    clip.setMimeData(mime(**original)) if original else clip.clear()
+    spoken = []
+    SelectionReader(
+        QtClipboard(clip), lambda: clip.setText("selected"), QTimer.singleShot, spoken.append, spoken.append
+    ).read()
+    QTimer.singleShot(500, qapp.quit)
+    qapp.exec()
+    assert spoken == ["selected"]
+    now = clip.mimeData()
+    if not original:
+        assert now is None or not now.formats()
+        return
+    assert now.hasImage() == ("image" in original)
+    assert now.urls() == original.get("urls", [])
+    if "text" in original:
+        assert now.text() == "old" and now.data("application/x-custom") == b"\x00\x01"
+    if "image" in original:
+        assert QImage(now.imageData()).pixel(1, 1) == original["image"].pixel(1, 1)
