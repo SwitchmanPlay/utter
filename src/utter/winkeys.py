@@ -20,6 +20,7 @@ from utter.hotkeys import (
     altgr_text,
     copy_events,
     parse_hotkey,
+    stuck_keys,
 )
 
 log = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ MOD_NOREPEAT = 0x4000
 WM_QUIT, WM_USER, WM_HOTKEY = 0x0012, 0x0400, 0x0312
 ERROR_HOTKEY_ALREADY_REGISTERED = 1409
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 1, 2, 4
-VK_SHIFT, VK_CONTROL, VK_MENU, VK_RMENU = 0x10, 0x11, 0x12, 0xA5
+VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL, VK_RMENU = 0x10, 0x11, 0x12, 0x14, 0xA5
 _EXTENDED_VKS = (0xA3, 0xA5, 0x5B, 0x5C)  # right Ctrl, right Alt, both Win keys
 
 
@@ -88,6 +89,7 @@ _declare(
     w.UINT, w.UINT, ctypes.POINTER(ctypes.c_ubyte), w.LPWSTR, ctypes.c_int, w.UINT, w.HKL,
 )
 _declare(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int)
+_declare(user32, "GetKeyState", ctypes.c_short, ctypes.c_int)
 _declare(user32, "SendInput", w.UINT, w.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
 
 
@@ -111,11 +113,12 @@ def _foreground_layout() -> int | None:
     return user32.GetKeyboardLayout(thread)
 
 
-def text_with_altgr(vk: int, shift: bool, hkl: int | None) -> str:
+def text_with_altgr(vk: int, shift: bool, caps_lock: bool, hkl: int | None) -> str:
     """What the layout types for AltGr (= Ctrl+Alt) plus this key, "" if nothing."""
     state = (ctypes.c_ubyte * 256)()
     for key in (VK_CONTROL, VK_MENU, *([VK_SHIFT] if shift else [])):
         state[key] = 0x80
+    state[VK_CAPITAL] = int(caps_lock)  # low bit = toggled on
     buf = ctypes.create_unicode_buffer(8)
     # Flag 4: don't change the keyboard state (dead keys). A negative result is a dead key.
     n = user32.ToUnicodeEx(vk, user32.MapVirtualKeyExW(vk, 0, hkl), state, buf, len(buf), 4, hkl)
@@ -194,7 +197,12 @@ def _fire(key: Hotkey, callback: Callable[[], None]) -> None:
         text = altgr_text(
             key.mods,
             right_alt,
-            lambda: text_with_altgr(key.vk, bool(key.mods & MOD_SHIFT), _foreground_layout()),
+            lambda: text_with_altgr(
+                key.vk,
+                bool(key.mods & MOD_SHIFT),
+                bool(user32.GetKeyState(VK_CAPITAL) & 1),
+                _foreground_layout(),
+            ),
         )
         if text:
             type_text(text)
@@ -207,39 +215,51 @@ def _fire(key: Hotkey, callback: Callable[[], None]) -> None:
 # ---- typing ----------------------------------------------------------------
 
 
-def _send(keys: list[KEYBDINPUT]) -> None:
+def _send(keys: list[KEYBDINPUT]) -> int:
+    """Returns how many events Windows took."""
     inputs = (INPUT * len(keys))(*(INPUT(type=1, ki=k) for k in keys))
-    sent = user32.SendInput(len(keys), inputs, ctypes.sizeof(INPUT))
-    if sent != len(keys):
-        raise OSError(f"SendInput inserted {sent} of {len(keys)} events (error {ctypes.get_last_error()})")
+    return user32.SendInput(len(keys), inputs, ctypes.sizeof(INPUT))
+
+
+def _check_sent(sent: int, count: int) -> None:
+    if sent != count:
+        raise OSError(f"SendInput took {sent} of {count} events (error {ctypes.get_last_error()})")
 
 
 def type_text(text: str) -> None:
     units = memoryview(text.encode("utf-16-le")).cast("H")
-    _send(
-        [
-            KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | up)
-            for unit in units
-            for up in (0, KEYEVENTF_KEYUP)
-        ]
-    )
+    keys = [
+        KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | up) for unit in units for up in (0, KEYEVENTF_KEYUP)
+    ]
+    _check_sent(_send(keys), len(keys))
+
+
+def _held_modifiers() -> set[int]:
+    return {vk for vk in MODIFIER_VKS if user32.GetAsyncKeyState(vk) & 0x8000}
+
+
+def _key_input(vk: int, release: bool, hkl: int | None) -> KEYBDINPUT:
+    flags = KEYEVENTF_KEYUP if release else 0
+    if vk in _EXTENDED_VKS:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    return KEYBDINPUT(vk, user32.MapVirtualKeyExW(vk, 0, hkl), flags)
 
 
 def send_copy() -> None:
     """Press Ctrl+C in the foreground app, by key code so that the layout doesn't matter."""
-    down = {vk for vk in MODIFIER_VKS if user32.GetAsyncKeyState(vk) & 0x8000}
     hkl = _foreground_layout()
-    keys = []
-    for vk, release in copy_events(down):
-        flags = KEYEVENTF_KEYUP if release else 0
-        if vk in _EXTENDED_VKS:
-            flags |= KEYEVENTF_EXTENDEDKEY
-        keys.append(KEYBDINPUT(vk, user32.MapVirtualKeyExW(vk, 0, hkl), flags))
+    while True:
+        down = _held_modifiers()
+        events = copy_events(down)
+        keys = [_key_input(vk, release, hkl) for vk, release in events]
+        # The modifiers are pressed again at the end, which must not happen to one that the user
+        # has let go of by now. So look again right before sending.
+        if _held_modifiers() == down:
+            break
+    sent = _send(keys)
     try:
-        _send(keys)
+        _check_sent(sent, len(keys))
     except OSError:
-        try:
-            _send(keys[-1:])  # don't leave Ctrl pressed
-        except OSError:
-            pass
+        for vk in stuck_keys(events[:sent], down):
+            _send([_key_input(vk, True, hkl)])
         raise

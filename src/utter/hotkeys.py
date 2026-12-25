@@ -223,15 +223,38 @@ _VK_MASK = 0xE8  # unassigned key code
 def copy_events(down: set[int]) -> list[tuple[int, bool]]:
     """(key code, is release) events for Ctrl+C, given the modifier keys that are down now.
 
-    The user is still holding the hotkey; without the releases the app would see Ctrl+Alt+C.
-    Releasing Win or Alt on its own opens the Start menu or the menu bar, hence the masking key.
+    The user is still holding the hotkey; without the releases the app would see Ctrl+Alt+C. They
+    are pressed again at the end, otherwise a held Ctrl+Alt+R would go on as a plain "r".
+    Releasing Win or Alt on its own opens the Start menu or the menu bar, and Ctrl+Shift or
+    Alt+Shift can switch the layout, hence the masking key.
+
+    AltGr is right Alt plus a left Ctrl that Windows presses and releases along with it. Pressing
+    that Ctrl again here changes nothing, and it goes up when the user lets go of AltGr.
     """
+    mask = [(_VK_MASK, False), (_VK_MASK, True)]
+    held = [vk for vk in MODIFIER_VKS if vk in down]
+    ctrl, c = _VK_CTRLS[0], ord("C")
     events = []
     if down.intersection(_VK_WINS) or (down.intersection(_VK_ALTS) and not down.intersection(_VK_CTRLS)):
-        events += [(_VK_MASK, False), (_VK_MASK, True)]
-    events += [(vk, True) for vk in MODIFIER_VKS if vk in down]
-    ctrl, c = _VK_CTRLS[0], ord("C")
-    return events + [(ctrl, False), (c, False), (c, True), (ctrl, True)]
+        events += mask
+    events += [(vk, True) for vk in held]
+    events += [(ctrl, False), (c, False), (c, True), (ctrl, True)]
+    events += [(vk, False) for vk in reversed(held)]
+    if down.difference(_VK_CTRLS):
+        events += mask
+    return events
+
+
+def stuck_keys(sent: list[tuple[int, bool]], down: set[int]) -> list[int]:
+    """Keys to release if only these events of copy_events(down) got through, last one first.
+    Keys in `down` are not included: they go up when the user lets go of them."""
+    pressed: list[int] = []
+    for vk, release in sent:
+        if not release:
+            pressed.append(vk)
+        elif vk in pressed:
+            pressed.remove(vk)
+    return [vk for vk in reversed(pressed) if vk not in down]
 
 
 Bindings = dict[str, Callable[[], None]] | list[tuple[str, Callable[[], None]]]

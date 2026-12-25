@@ -15,8 +15,8 @@ from utter.hotkeys import (
     describe_failures,
     parse_hotkey,
     qt_to_pynput,
+    stuck_keys,
 )
-
 CTRL_ALT = MOD_CTRL | MOD_ALT
 
 
@@ -232,11 +232,29 @@ def test_copy_without_modifiers_is_just_ctrl_c():
     assert copy_events(set()) == CTRL_C
 
 
-def test_copy_releases_only_what_is_down_and_ctrl_last():
-    assert copy_events({LCTRL, LALT, LSHIFT}) == [(LSHIFT, True), (LALT, True), (LCTRL, True), *CTRL_C]
-    assert copy_events({RCTRL}) == [(RCTRL, True), *CTRL_C]
+def test_copy_releases_what_is_down_and_presses_it_again():
+    """The user still holds the keys: a held R must not repeat as a plain "r"."""
+    assert copy_events({LCTRL, LALT, LSHIFT}) == [
+        (LSHIFT, True), (LALT, True), (LCTRL, True),  # Ctrl last
+        *CTRL_C,
+        (LCTRL, False), (LALT, False), (LSHIFT, False),
+        (MASK, False), (MASK, True),  # or releasing Alt would open the menu bar
+    ]
+    assert copy_events({RCTRL}) == [(RCTRL, True), *CTRL_C, (RCTRL, False)]
 
 
 @pytest.mark.parametrize("held", [LWIN, LALT, RALT])
 def test_copy_masks_keys_that_open_a_menu(held):
-    assert copy_events({held}) == [(MASK, False), (MASK, True), (held, True), *CTRL_C]
+    mask = [(MASK, False), (MASK, True)]
+    assert copy_events({held}) == [*mask, (held, True), *CTRL_C, (held, False), *mask]
+
+
+@pytest.mark.parametrize("down", [set(), {LCTRL}, {LCTRL, LALT}, {LWIN, LSHIFT}, {LCTRL, RALT}])
+def test_nothing_stays_down_wherever_the_copy_stops(down):
+    events = copy_events(down)
+    for sent in range(len(events) + 1):
+        pressed = set(down)
+        for vk, release in events[:sent] + [(vk, True) for vk in stuck_keys(events[:sent], down)]:
+            (pressed.discard if release else pressed.add)(vk)
+        assert pressed <= down, sent
+    assert stuck_keys(events, down) == [] and pressed == down

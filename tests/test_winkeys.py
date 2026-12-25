@@ -78,12 +78,21 @@ def test_altgr_collisions_of_the_default_hotkeys(layouts):
     found = {}
     for name, layout in layouts.items():
         for action, seq in vars(Hotkeys()).items():
-            text = winkeys.text_with_altgr(parse_hotkey(seq).vk, False, layout.id)
+            text = winkeys.text_with_altgr(parse_hotkey(seq).vk, False, False, layout.id)
             if text:
                 found[name, action] = text
     assert found == {("uk", "show_window"): "ґ", ("uk-enhanced", "show_window"): "ґ"}
-    assert winkeys.text_with_altgr(0x55, True, layouts["uk"].id) == "Ґ"
-    assert winkeys.text_with_altgr(ord("E"), False, layouts["de"].id) == "€"
+    assert winkeys.text_with_altgr(ord("E"), False, False, layouts["de"].id) == "€"
+
+
+def test_altgr_text_follows_shift_and_caps_lock(layouts):
+    def text(name, shift, caps):
+        return winkeys.text_with_altgr(0x55, shift, caps, layouts[name].id)
+
+    combinations = [(False, False), (True, False), (False, True), (True, True)]
+    assert [text("uk", *c) for c in combinations] == ["ґ", "Ґ", "Ґ", "ґ"]
+    # The enhanced layout itself ignores Caps Lock on AltGr characters.
+    assert [text("uk-enhanced", *c) for c in combinations] == ["ґ", "Ґ", "ґ", "Ґ"]
 
 
 # ---- registering -------------------------------------------------------------
@@ -134,7 +143,7 @@ def test_hotkey_message_calls_the_right_callback(native):
 @pytest.fixture
 def fake(monkeypatch):
     """user32 with settable key states that records what would be typed."""
-    f = types.SimpleNamespace(down=set(), sent=[], accept=None)
+    f = types.SimpleNamespace(down=set(), sent=[], accept=None, caps=False)
 
     def send_input(count, inputs, size):
         assert size == (40 if sys.maxsize > 2**32 else 28)
@@ -147,6 +156,7 @@ def fake(monkeypatch):
         "user32",
         types.SimpleNamespace(
             GetAsyncKeyState=lambda vk: -32768 if vk in f.down else 0,
+            GetKeyState=lambda vk: int(vk == 0x14 and f.caps),
             SendInput=send_input,
             MapVirtualKeyExW=real.MapVirtualKeyExW,
             GetForegroundWindow=lambda: None,
@@ -158,7 +168,7 @@ def fake(monkeypatch):
 
 
 def test_altgr_character_is_typed_instead_of_firing(fake, monkeypatch):
-    monkeypatch.setattr(winkeys, "text_with_altgr", lambda vk, shift, hkl: "ґ")
+    monkeypatch.setattr(winkeys, "text_with_altgr", lambda vk, shift, caps, hkl: "Ґ" if caps else "ґ")
     fired = []
     key = Hotkey(CTRL_ALT, 0x55)
     fake.down = {0xA5}  # right Alt
@@ -168,6 +178,9 @@ def test_altgr_character_is_typed_instead_of_firing(fake, monkeypatch):
     fake.down = {0xA2, 0xA4}  # left Ctrl + left Alt
     winkeys._fire(key, lambda: fired.append(1))
     assert fired and len(fake.sent) == 1
+    fake.down, fake.caps = {0xA5}, True
+    winkeys._fire(key, lambda: fired.append(1))
+    assert fake.sent[-1][0] == (0, ord("Ґ"), 4)
 
 
 def test_send_copy_uses_the_key_code_of_c(fake):
@@ -181,12 +194,23 @@ def test_send_copy_uses_the_key_code_of_c(fake):
         (0x43, 0),
         (0x43, 2),
         (0xA2, 2),
+        (0xA2, 0),  # and down again, the user still holds them
+        (0xA5, 1),
+        (0xE8, 0),
+        (0xE8, 2),
     ]
-    assert all(scan for _, scan, _ in events)
+    assert all(scan for vk, scan, _ in events if vk != 0xE8)
 
 
 def test_send_copy_raises_when_input_is_blocked(fake):
     fake.accept = 0
     with pytest.raises(OSError):
         winkeys.send_copy()
-    assert fake.sent[-1] == [(0xA2, 0x1D, 2)]  # Ctrl is released again
+    assert len(fake.sent) == 1  # nothing was pressed, nothing to release
+
+
+def test_send_copy_cleans_up_after_a_partial_insert(fake):
+    fake.accept = 2  # Ctrl down, C down
+    with pytest.raises(OSError):
+        winkeys.send_copy()
+    assert [(vk, flags) for [(vk, _, flags)] in fake.sent[1:]] == [(0x43, 2), (0xA2, 2)]
