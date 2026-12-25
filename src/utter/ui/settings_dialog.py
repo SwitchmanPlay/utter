@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -29,10 +29,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from utter.hotkeys import HotkeyParseError, qt_to_pynput
+from utter.hotkeys import HotkeyParseError, resolve_hotkey
 from utter.models.download import DownloadCancelled, delete_model, dir_size_mb, download_model
 from utter.models.registry import MODELS, ModelSpec, is_installed
-from utter.settings import Settings
+from utter.settings import HOTKEY_LABELS, Settings
 from utter.tts.speaker import list_output_devices
 
 
@@ -184,6 +184,7 @@ class SettingsDialog(QDialog):
     models_changed = Signal()
     preview_model = Signal(str)
     applied = Signal()
+    hotkey_capture = Signal(bool)  # a hotkey field got (True) or lost (False) the focus
 
     def __init__(self, settings: Settings, parent=None, tab: str = "general"):
         super().__init__(parent)
@@ -280,20 +281,28 @@ class SettingsDialog(QDialog):
         form.addRow(hint)
         hk = self.settings.hotkeys
         self.hk_edits: dict[str, QKeySequenceEdit] = {}
-        for attr, label in (
-            ("read_selection", "Read selected text"),
-            ("read_clipboard", "Read clipboard"),
-            ("pause_resume", "Pause / resume"),
-            ("stop", "Stop"),
-            ("show_window", "Show / hide Utter"),
-        ):
+        for attr, label in HOTKEY_LABELS.items():
             edit = QKeySequenceEdit(QKeySequence(getattr(hk, attr)))
             if hasattr(edit, "setMaximumSequenceLength"):  # Qt >= 6.5
                 edit.setMaximumSequenceLength(1)
             edit.setClearButtonEnabled(True) if hasattr(edit, "setClearButtonEnabled") else None
+            edit.installEventFilter(self)
             self.hk_edits[attr] = edit
             form.addRow(label + ":", edit)
         return w
+
+    def eventFilter(self, obj, event) -> bool:
+        # Windows doesn't pass registered hotkeys on, so they can't be typed into a field
+        # unless Utter lets go of them while the field has the focus.
+        if event.type() == QEvent.Type.FocusIn:
+            self.hotkey_capture.emit(True)
+        elif event.type() == QEvent.Type.FocusOut:
+            self.hotkey_capture.emit(False)
+        return super().eventFilter(obj, event)
+
+    def hideEvent(self, event) -> None:
+        self.hotkey_capture.emit(False)
+        super().hideEvent(event)
 
     def _audio_tab(self) -> QWidget:
         w = QWidget()
@@ -383,17 +392,20 @@ class SettingsDialog(QDialog):
         s.output_device = self.cmb_device.currentData() or ""
         s.volume = self.sl_volume.value() / 100.0
 
-        seen: dict[str, str] = {}
+        seen: dict = {}  # key -> label
+        new: dict[str, str] = {}
         for attr, edit in self.hk_edits.items():
             text = edit.keySequence().toString(QKeySequence.SequenceFormat.PortableText).strip()
             if text:
                 try:
-                    py = qt_to_pynput(text)
+                    key = resolve_hotkey(text)
                 except HotkeyParseError as exc:
-                    return f"Hotkey for “{attr.replace('_', ' ')}”: {exc}"
-                if py in seen:
-                    return f"“{text}” is assigned twice ({seen[py]} and {attr.replace('_', ' ')})."
-                seen[py] = attr.replace("_", " ")
+                    return f"Hotkey for “{HOTKEY_LABELS[attr]}”: {exc}"
+                if key in seen:
+                    return f"“{text}” is assigned twice ({seen[key]} and {HOTKEY_LABELS[attr]})."
+                seen[key] = HOTKEY_LABELS[attr]
+            new[attr] = text
+        for attr, text in new.items():
             setattr(s.hotkeys, attr, text)
         return None
 
