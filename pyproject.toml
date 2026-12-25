@@ -22,7 +22,7 @@ dependencies = [
   "sherpa-onnx>=1.12",
   "sounddevice>=0.4.6",
   "numpy>=1.24",
-  "pynput>=1.7.6",
+  "pynput>=1.7.6; sys_platform != 'win32'",
 ]
 
 [project.optional-dependencies]
