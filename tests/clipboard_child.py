@@ -53,14 +53,19 @@ def station_name():
     return buf.value if ok else ""
 
 
+def refused(what):
+    print(f"Windows refused a private {what}: error {ctypes.get_last_error()}")
+    sys.exit(77)  # test_clipboard.py skips
+
+
 def isolate():
     before = station_name()
     station = user32.CreateWindowStationW(None, 0, 0x37F, None)
     if not station or not user32.SetProcessWindowStation(station):
-        sys.exit("no private window station")
+        refused("window station")
     desktop = user32.CreateDesktopW("utter-test", None, None, 0, 0x1FF, None)
     if not desktop or not user32.SetThreadDesktop(desktop):
-        sys.exit("no private desktop")
+        refused("desktop")
     if station_name() in ("", before, "WinSta0"):
         sys.exit("still on the user's window station")
 
@@ -68,12 +73,15 @@ def isolate():
 isolate()  # before anything below touches the clipboard
 
 from utter.clipboard import WinClipboard  # noqa: E402
-from utter.selection import NO_TEXT, NOTHING_SELECTED, SelectionReader  # noqa: E402
+from utter.selection import NO_TEXT, NOTHING_SELECTED, Restore, SelectionReader  # noqa: E402
 
 CF_BITMAP, CF_DIB, CF_UNICODETEXT, CF_ENHMETAFILE, CF_HDROP, CF_DIBV5 = 2, 8, 13, 14, 15, 17
 PNG = user32.RegisterClipboardFormatW("PNG")
 DROP_EFFECT = user32.RegisterClipboardFormatW("Preferred DropEffect")
 DATA_OBJECT = user32.RegisterClipboardFormatW("DataObject")
+EXCLUDE = user32.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing")
+IN_HISTORY = user32.RegisterClipboardFormatW("CanIncludeInClipboardHistory")
+JPEG, CUSTOM = user32.RegisterClipboardFormatW("image/jpeg"), user32.RegisterClipboardFormatW("My Format")
 
 
 def new_window():
@@ -93,11 +101,12 @@ def memory(data):
 
 
 def fill(items, window=APP):
-    """items: {format: bytes or a ready handle}"""
+    """items: {format: bytes, a ready handle, or None for a promise nobody keeps}"""
     assert user32.OpenClipboard(window), ctypes.get_last_error()
     assert user32.EmptyClipboard()
     for fmt, data in items.items():
-        assert user32.SetClipboardData(fmt, memory(data) if isinstance(data, bytes) else data)
+        handle = memory(data) if isinstance(data, bytes) else data
+        assert user32.SetClipboardData(fmt, handle) or data is None
     assert user32.CloseClipboard()
 
 
@@ -145,7 +154,7 @@ for name, items in CONTENTS.items():
     snap = clip.snapshot()
     fill({CF_UNICODETEXT: text("selected")}, OTHER_APP)
     assert clip.read_text() == "selected"
-    assert clip.restore(snap), name
+    assert clip.restore(snap, clip.sequence()) is Restore.DONE, name
     check(items)
     print("round trip ok:", name)
 
@@ -160,7 +169,7 @@ pixels = content(CF_DIB, 40 + 64)
 snap = clip.snapshot()
 assert CF_BITMAP not in dict(snap)
 fill({})
-assert clip.restore(snap)
+assert clip.restore(snap, clip.sequence()) is Restore.DONE
 assert user32.IsClipboardFormatAvailable(CF_BITMAP) and content(CF_DIB, 40 + 64) == pixels
 
 # ---- enhanced metafile, and OLE's bookkeeping left out
@@ -168,12 +177,27 @@ fill({CF_ENHMETAFILE: gdi32.CloseEnhMetaFile(gdi32.CreateEnhMetaFileW(None, None
 snap = clip.snapshot()
 assert DATA_OBJECT not in dict(snap)
 fill({})
-assert clip.restore(snap)
+assert clip.restore(snap, clip.sequence()) is Restore.DONE
 assert user32.OpenClipboard(None)
 handle = user32.GetClipboardData(CF_ENHMETAFILE)
 assert gdi32.GetEnhMetaFileBits(handle, 0, None) == len(dict(snap)[CF_ENHMETAFILE]) > 0
 user32.CloseClipboard()
 print("bitmap and metafile ok")
+
+# ---- order kept, needless encodings left out, privacy marker without data kept
+fill({CUSTOM: b"c", JPEG: b"j", PNG: PNG_BYTES, CF_DIB: DIB, IN_HISTORY: b"\0\0\0\0", EXCLUDE: None})
+snap = clip.snapshot()
+assert [fmt for fmt, _ in snap][:5] == [CUSTOM, PNG, CF_DIB, IN_HISTORY, EXCLUDE], snap
+fill({})
+assert clip.restore(snap, clip.sequence()) is Restore.DONE
+assert user32.IsClipboardFormatAvailable(EXCLUDE)
+check({CUSTOM: b"c", PNG: PNG_BYTES, CF_DIB: DIB})
+
+# ---- a sequence number that is out of date changes nothing
+fill(CONTENTS["files"])
+assert clip.restore(snap, clip.sequence() - 1) is Restore.CHANGED
+check(CONTENTS["files"])
+print("markers and order ok")
 
 # ---- the whole flow
 timers, spoken, problems = [], [], []
@@ -219,4 +243,15 @@ timers.pop(0)()
 fill(CONTENTS["files"], APP)
 run()
 check(CONTENTS["files"])
+
+# ---- the same in the app whose selection was read
+fill(CONTENTS["image"])
+SelectionReader(
+    clip, lambda: fill({CF_UNICODETEXT: text("selected")}, OTHER_APP), lambda ms, fn: timers.append(fn),
+    spoken.append, problems.append,
+).read()
+timers.pop(0)()
+fill({CF_UNICODETEXT: text("new")}, OTHER_APP)
+run()
+check({CF_UNICODETEXT: text("new")})
 print("flow ok")

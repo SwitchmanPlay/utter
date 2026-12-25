@@ -2,7 +2,7 @@
 
 import pytest
 
-from utter.selection import BUSY, NO_TEXT, NOTHING_SELECTED, SelectionReader
+from utter.selection import BUSY, NO_TEXT, NOTHING_SELECTED, Restore, SelectionReader
 
 IMAGE = {"image": b"\x00\x01"}
 
@@ -17,6 +17,8 @@ class FakeClipboard:
         self.restored = []
         self.fail_snapshot = False
         self.fail_restores = 0
+        self.busy = False
+        self.before_restore = None  # runs while restore() waits for the clipboard
 
     def put(self, content, window):
         self.content, self.window = content, window
@@ -29,20 +31,28 @@ class FakeClipboard:
         return self.window
 
     def read_text(self):
-        return self.content.get("text", "")
+        return None if self.busy else self.content.get("text", "")
 
     def snapshot(self):
         if self.fail_snapshot:
             raise OSError("busy")
         return dict(self.content)
 
-    def restore(self, snap):
+    def restore(self, snap, expected):
+        if self.before_restore:
+            action, self.before_restore = self.before_restore, None
+            action()
+        if self.busy:
+            return Restore.BUSY
+        if self.seq != expected:
+            return Restore.CHANGED
         if self.fail_restores:
             self.fail_restores -= 1
-            return False
+            self.put({}, "utter")  # emptied, but nothing could be set
+            return Restore.FAILED
         self.restored.append(snap)
         self.put(snap, "utter")
-        return True
+        return Restore.DONE
 
 
 class Rig:
@@ -242,3 +252,53 @@ def test_shutdown_with_nothing_to_restore():
     r.reader.shutdown()  # while waiting for the copy
     r.run()
     assert r.clip.seq == 10 and r.spoken == [] and r.problems == []
+
+
+@pytest.mark.parametrize("new", [{"text": "new"}, IMAGE])
+def test_new_copy_in_the_same_app_is_kept(new):
+    r = Rig({"text": "old"})
+    r.reader.read()
+    r.run(0.1)
+    r.clip.put(new, "front app")  # same owner window as the copy we made
+    r.run()
+    assert r.clip.content == new and r.clip.restored == []
+
+
+def test_new_copy_in_the_same_app_survives_quitting():
+    r = Rig(IMAGE)
+    r.reader.read()
+    r.run(0.1)
+    r.clip.put({"text": "new"}, "front app")
+    r.reader.shutdown()
+    assert r.clip.content == {"text": "new"}
+
+
+@pytest.mark.parametrize("window", ["front app", "another app"])
+def test_copy_made_while_restore_waits_for_the_clipboard_is_kept(window):
+    r = Rig(IMAGE)
+    r.clip.before_restore = lambda: r.clip.put({"text": "new"}, window)
+    r.reader.read()
+    r.run()
+    assert r.clip.content == {"text": "new"} and r.clip.restored == []
+
+
+def test_late_rendering_while_restore_waits_still_restores():
+    r = Rig(IMAGE)
+    r.clip.before_restore = lambda: setattr(r.clip, "seq", r.clip.seq + 1)
+    r.reader.read()
+    r.run()
+    assert r.clip.content == IMAGE
+
+
+def test_busy_clipboard_is_not_taken_for_a_new_copy():
+    r = Rig(IMAGE)
+    r.reader.read()
+    r.run(0.1)
+    r.clip.seq += 1  # rendered late, and now another app holds the clipboard
+    r.clip.busy = True
+    r.reader.read()
+    assert r.problems == [BUSY] and r.copies == 1
+    r.run(0.4)
+    r.clip.busy = False
+    r.run()
+    assert r.clip.content == IMAGE

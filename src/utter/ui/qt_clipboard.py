@@ -5,6 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import QMimeData
 from PySide6.QtGui import QClipboard
 
+from utter.selection import Restore
+
 
 class QtClipboard:
     def __init__(self, clip: QClipboard):
@@ -34,9 +36,11 @@ class QtClipboard:
             copy.setImageData(source.imageData())
         return copy
 
-    def restore(self, snap: QMimeData) -> bool:
+    def restore(self, snap: QMimeData, expected: int) -> Restore:
+        if self.sequence() != expected:
+            return Restore.CHANGED
         if snap.formats():
             self._clip.setMimeData(snap)
         else:
             self._clip.clear()
-        return True
+        return Restore.DONE
