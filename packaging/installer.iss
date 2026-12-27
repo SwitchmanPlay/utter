@@ -3,7 +3,7 @@
 
 #define MyAppName "Utter"
 #ifndef MyAppVersion
-  #define MyAppVersion "3.0.1"
+  #define MyAppVersion "3.1.0"
 #endif
 #define MyAppPublisher "Danylo Prokhorenko"
 #define MyAppURL "https://github.com/SwitchmanPlay/utter"
@@ -53,4 +53,5 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{userappdata}\Utter\logs"
+; Only the log. Settings and downloaded models stay for the next install.
+Type: files; Name: "{userappdata}\Utter\utter.log*"

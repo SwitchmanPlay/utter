@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "utter"
-version = "3.0.1"
+version = "3.1.0"
 description = "Select it. Hear it. Any text on your screen, spoken aloud by local neural voices. 100% offline."
 readme = "README.md"
 license = { text = "MIT" }
@@ -19,10 +19,10 @@ classifiers = [
 ]
 dependencies = [
   "PySide6>=6.6",
-  "sherpa-onnx>=1.12",
+  "sherpa-onnx>=1.12,<2",  # 2.0 dropped espeak-ng: Kokoro loads but makes no sound
   "sounddevice>=0.4.6",
   "numpy>=1.24",
-  "pynput>=1.7.6",
+  "pynput>=1.7.6; sys_platform != 'win32'",
 ]
 
 [project.optional-dependencies]

@@ -1,5 +1,50 @@
 # Changelog
 
+## 3.1.0 — 2026-12-27
+
+Bug-fix release: hotkeys on Russian and Ukrainian layouts, and a clipboard that survives *Read selection*.
+
+### Hotkeys
+- **They work on every keyboard layout.** Utter compared characters, using the layout that was active when it
+  started. Started on a Russian or Ukrainian layout, it took `Ctrl+Alt+R` for `Ctrl+Alt+К` and did nothing. The simulated
+  `Ctrl+C` also looked for the letter "c". Both now use key codes (`RegisterHotKey` and `SendInput`). Saved hotkeys keep
+  working.
+- **Conflicts are reported.** If another app already uses a hotkey, or the same key is assigned twice, a tray
+  notification, the status line and the settings dialog name the action. The other hotkeys keep working.
+- **Changed:** hotkeys match exactly. `Ctrl+Alt+Shift+R` no longer triggers `Ctrl+Alt+R`.
+- **Changed:** the key press no longer reaches the app in front. While a hotkey field in the settings has the focus,
+  the hotkeys are paused so that you can type them.
+- **Changed:** new hotkeys on typing and navigation keys (letters, digits, punctuation, Space, Enter, Esc, Tab, arrows,
+  ...) need `Ctrl`, `Alt` or `Win`, because the key would stop working everywhere else. `Ins`, F-keys, `Pause`,
+  `ScrollLock` and `PrintScreen` may stand alone. Hotkeys you already saved are kept.
+- Holding a hotkey fires it once.
+- Keeping `Ctrl+Alt+R` pressed no longer risks typing "r" over the selection: the modifiers released for the copy
+  are pressed again right after it.
+- AltGr still types its character: AltGr+U gives "ґ" on a Ukrainian layout instead of opening Utter.
+- pynput is no longer used on Windows.
+
+### Clipboard
+- **Images, files and formatting come back.** *Read selection* only kept the text of your clipboard, so a copied
+  image or file was gone afterwards. Now they are saved and restored with their other formats. Redundant encodings of
+  the same picture are left out, because some apps need seconds to produce them.
+- The clipboard is no longer cleared before the copy. If nothing is selected, it isn't touched at all.
+- If you copy something else before the restore, your new copy stays, also in the same app. Pressing the hotkey
+  twice quickly keeps the original content, and quitting Utter restores it too.
+- A selected image is no longer mistaken for "nothing selected"; Utter says that there is no text to read.
+
+### Memory
+- Utter reserves about 640 MB less memory (measured on a CPU with 20 threads). numpy's math library set aside buffers
+  for every CPU thread, and Utter never used them. The RAM really in use stays the same.
+
+### Build / repo
+- `scripts/check_package.py` checks that every module is in git and in the built exe. Tag `v3.0.1` was missing
+  `src/utter/models`.
+- `build_windows.ps1` stops when the tests, PyInstaller or Inno Setup fail. It used to carry on.
+- Uninstalling removes the log file. The installer looked for a `logs` folder that doesn't exist. Settings and models
+  are kept, as before.
+- sherpa-onnx stays below 2.0: that version loads Kokoro but produces no sound.
+- README corrected: release steps, file names, log path, how *Read selection* works.
+
 ## 3.0.1 — 2026-09-10
 
 ### Repo / CI (source only, binaries unchanged)

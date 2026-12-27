@@ -6,7 +6,7 @@ import logging
 import os
 import sys
 import threading
-import time
+from functools import partial
 from logging.handlers import RotatingFileHandler
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -15,10 +15,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from utter import APP_ID, APP_NAME, __version__
-from utter.hotkeys import HotkeyManager, send_copy
+from utter.hotkeys import HotkeyManager, describe_failures, send_copy
 from utter.models.registry import ModelSpec, default_model, get_model, installed_models
 from utter.paths import app_data_dir, log_file, resource_path
-from utter.settings import Settings
+from utter.selection import SelectionReader
+from utter.settings import HOTKEY_LABELS, Settings
 from utter.tts import speaker as spk
 from utter.tts.engine import EngineCache
 from utter.ui.main_window import MainWindow
@@ -39,7 +40,7 @@ PREVIEW_TEXT = {
 
 
 class _HotkeyBridge(QObject):
-    """pynput fires callbacks on its own thread; this hops them onto the Qt thread."""
+    """Hotkeys fire callbacks on their own thread; this hops them onto the Qt thread."""
 
     fired = Signal(str)
 
@@ -62,10 +63,15 @@ class UtterApp(QObject):
         self._bridge = _HotkeyBridge()
         self._settings_dialog: SettingsDialog | None = None
         self._current_text: str = ""
-        self._saved_clip: str | None = None
-        self._copy_deadline: float = 0.0
+        self.selection = SelectionReader(
+            _system_clipboard(qapp),
+            send_copy,
+            QTimer.singleShot,
+            self.speak,
+            lambda problem: self.tray.notify(APP_NAME, problem),
+        )
+        self._hotkey_problems: str = ""
         self._wire()
-        self.apply_hotkeys()
         self._apply_autostart()
 
         tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
@@ -73,6 +79,7 @@ class UtterApp(QObject):
             self.tray.show()
         if not (self.settings.start_minimized and tray_ok):
             self.window.show()
+        self._notify_hotkey_problems(self.apply_hotkeys())  # needs the tray icon to be visible
 
         spec = self.current_model()
         if spec is not None:
@@ -235,40 +242,7 @@ class UtterApp(QObject):
 
     def read_selection(self) -> None:
         """Hotkey flow: copy the foreground selection, read it, restore the clipboard."""
-        clip = self.qapp.clipboard()
-        self._saved_clip = clip.text()
-        clip.clear()
-        try:
-            send_copy()
-        except Exception as exc:
-            log.warning("send_copy failed: %s", exc)
-            self.read_clipboard()
-            return
-        # Poll instead of a single fixed wait: browsers and Electron apps can take well over
-        # 200 ms to service Ctrl+C, which made the hotkey silently fall back to the old
-        # clipboard content ("it reads the previous text").
-        self._copy_deadline = time.monotonic() + 0.8
-        QTimer.singleShot(60, self._after_copy)
-
-    def _after_copy(self) -> None:
-        clip = self.qapp.clipboard()
-        text = clip.text()
-        if not text.strip() and time.monotonic() < self._copy_deadline:
-            QTimer.singleShot(50, self._after_copy)
-            return
-        saved = self._saved_clip
-        self._saved_clip = None
-        if not text.strip():
-            # Nothing was selected -> fall back to what was in the clipboard before
-            if saved:
-                clip.setText(saved)
-                self.speak(saved)
-            else:
-                self.tray.notify(APP_NAME, "Select some text first, then press the hotkey.")
-            return
-        if saved is not None:
-            QTimer.singleShot(250, lambda: clip.setText(saved))
-        self.speak(text)
+        self.selection.read()
 
     def preview_model(self, model_id: str) -> None:
         spec = get_model(model_id)
@@ -322,20 +296,37 @@ class UtterApp(QObject):
         threading.Thread(target=work, name="utter-wav", daemon=True).start()
 
     # ---- hotkeys ----------------------------------------------------------
-    def apply_hotkeys(self) -> None:
-        hk = self.settings.hotkeys
-        bindings = {
-            hk.read_selection: lambda: self._bridge.fired.emit("read_selection"),
-            hk.read_clipboard: lambda: self._bridge.fired.emit("read_clipboard"),
-            hk.pause_resume: lambda: self._bridge.fired.emit("pause_resume"),
-            hk.stop: lambda: self._bridge.fired.emit("stop"),
-            hk.show_window: lambda: self._bridge.fired.emit("show_window"),
-        }
-        self.hotkeys.start({k: v for k, v in bindings.items() if k})
-        if self.hotkeys.failed:
-            msg = "; ".join(f"{k}: {v}" for k, v in self.hotkeys.failed.items())
-            log.warning("hotkeys failed: %s", msg)
-            self.window.set_status(f"Some hotkeys could not be registered: {msg}")
+    def apply_hotkeys(self) -> str:
+        """Register the hotkeys from the settings. Returns what doesn't work ("" = all fine)."""
+        self.hotkeys.start(
+            [
+                (getattr(self.settings.hotkeys, name), partial(self._bridge.fired.emit, name))
+                for name in HOTKEY_LABELS
+            ]
+        )
+        return self._check_hotkeys()
+
+    def _check_hotkeys(self) -> str:
+        seqs = [getattr(self.settings.hotkeys, name) for name in HOTKEY_LABELS]
+        self._hotkey_problems = describe_failures(HOTKEY_LABELS.values(), seqs, self.hotkeys.errors)
+        if self._hotkey_problems:
+            log.warning("hotkeys: %s", self._hotkey_problems)
+        self.window.set_idle_status(self._hotkey_problems)
+        return self._hotkey_problems
+
+    def _notify_hotkey_problems(self, problems: str) -> None:
+        if problems:
+            self.tray.notify(APP_NAME, problems, 10000)
+
+    def _capture_hotkeys(self, capturing: bool) -> None:
+        """Settings dialog: let go of the hotkeys while one of them is being typed."""
+        if capturing:
+            self.hotkeys.pause()
+        elif self.hotkeys.paused:
+            known = self._hotkey_problems
+            self.hotkeys.resume()
+            if self._check_hotkeys() != known:  # another app took a key in the meantime
+                self._notify_hotkey_problems(self._hotkey_problems)
 
     def _on_hotkey(self, name: str) -> None:
         log.debug("hotkey %s", name)
@@ -367,6 +358,7 @@ class UtterApp(QObject):
         dlg.models_changed.connect(self._on_models_changed)
         dlg.preview_model.connect(self.preview_model)
         dlg.applied.connect(self._on_settings_applied)
+        dlg.hotkey_capture.connect(self._capture_hotkeys)
         dlg.finished.connect(self._settings_closed)
         self._settings_dialog = dlg
         self.window.show_and_raise()
@@ -374,6 +366,7 @@ class UtterApp(QObject):
 
     def _settings_closed(self, _result: int) -> None:
         self._settings_dialog = None
+        self._capture_hotkeys(False)
 
     def _on_models_changed(self) -> None:
         self.engines.clear()
@@ -381,10 +374,12 @@ class UtterApp(QObject):
         self.settings.save()
 
     def _on_settings_applied(self) -> None:
-        self.apply_hotkeys()
+        problems = self.apply_hotkeys()
         self._apply_autostart()
         self._apply_overlay_settings()
         self.window.refresh_models()
+        if problems:  # shown here instead of as a tray notification, not both
+            QMessageBox.warning(self._settings_dialog, "Hotkeys", problems)
 
     def _on_ui_settings_changed(self) -> None:
         self.settings.save()
@@ -427,6 +422,7 @@ class UtterApp(QObject):
         self.qapp.quit()
 
     def _shutdown(self) -> None:
+        self.selection.shutdown()
         self.window.persist()
         self.settings.save()
         self.overlay.hide()
@@ -450,6 +446,16 @@ def _autostart_registered() -> bool:
 
 
 # --------------------------------------------------------------------------- bootstrap
+
+
+def _system_clipboard(qapp: QApplication):
+    if sys.platform == "win32":
+        from utter.clipboard import WinClipboard
+
+        return WinClipboard()
+    from utter.ui.qt_clipboard import QtClipboard
+
+    return QtClipboard(qapp.clipboard())
 
 
 def _load_icon() -> QIcon:

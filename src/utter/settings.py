@@ -22,6 +22,14 @@ class Hotkeys:
     show_window: str = "Ctrl+Alt+U"
 
 
+HOTKEY_LABELS = {
+    "read_selection": "Read selected text",
+    "read_clipboard": "Read clipboard",
+    "pause_resume": "Pause / resume",
+    "stop": "Stop",
+    "show_window": "Show / hide Utter",
+}
+
 SPEED_MIN = 0.5
 SPEED_MAX = 3.0
 

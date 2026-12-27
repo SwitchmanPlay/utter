@@ -1,14 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec. Build from the repo root:  pyinstaller packaging/utter.spec
 import os
+import sys
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+sys.path.insert(0, os.path.join(ROOT, "src"))  # for collect_submodules
 
 datas = [(os.path.join(ROOT, "assets"), "assets")]
 binaries = []
-hiddenimports = ["utter", "utter.app", "PySide6.QtNetwork"]
+hiddenimports = [*collect_submodules("utter"), "PySide6.QtNetwork"]
 
 for pkg in ("sherpa_onnx", "sounddevice", "_sounddevice_data"):
     try:
@@ -29,6 +31,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         "tkinter", "matplotlib", "scipy", "pandas", "PIL",
+        "pynput",  # only used outside Windows
         "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtQml", "PySide6.QtQuick",
         "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
         "PySide6.QtPdf", "PySide6.QtBluetooth", "PySide6.QtLocation", "PySide6.QtPositioning",

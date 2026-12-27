@@ -39,9 +39,11 @@ jobs:
           cache: pip
       - run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest
       - name: Import all modules (offscreen Qt)
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONPATH: src
         run: python -c "import utter.app, utter.ui.main_window, utter.ui.settings_dialog, utter.tts.speaker, utter.tts.engine; print('ok')"
+      - name: Unit tests again, this time with the Qt ones
+        run: python -m pytest -q tests

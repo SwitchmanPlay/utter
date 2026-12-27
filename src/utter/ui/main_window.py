@@ -235,7 +235,9 @@ class MainWindow(QMainWindow):
 
         self.status = QStatusBar()
         self.setStatusBar(self.status)
-        self.status_label = QLabel("Ready", objectName="status")
+        self._idle_status = "Ready"
+        self.status_label = QLabel(self._idle_status, objectName="status")
+        self.status_label.setMinimumWidth(1)  # a long message must not widen the window
         self.stats_label = QLabel("", objectName="status")
         self.status.addWidget(self.status_label, 1)
         self.status.addPermanentWidget(self.stats_label)
@@ -398,7 +400,7 @@ class MainWindow(QMainWindow):
         elif state == spk.STATE_PAUSED:
             self.set_status("Paused")
         else:
-            self.set_status("Ready")
+            self.set_status(self._idle_status)
             self.progress.setRange(0, 1)
             self.progress.setValue(0)
 
@@ -409,6 +411,13 @@ class MainWindow(QMainWindow):
 
     def set_status(self, text: str) -> None:
         self.status_label.setText(text)
+
+    def set_idle_status(self, text: str) -> None:
+        """What the status line says while nothing is happening ("" = "Ready")."""
+        idle, self._idle_status = self._idle_status, text or "Ready"
+        self.status_label.setToolTip(text)
+        if self.status_label.text() == idle:
+            self.set_status(self._idle_status)
 
     def show_error(self, message: str) -> None:
         self.set_status("Error")
