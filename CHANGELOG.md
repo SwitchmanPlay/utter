@@ -42,6 +42,7 @@ Bug-fix release: hotkeys on Russian and Ukrainian layouts, and a clipboard that 
 - `build_windows.ps1` stops when the tests, PyInstaller or Inno Setup fail. It used to carry on.
 - Uninstalling removes the log file. The installer looked for a `logs` folder that doesn't exist. Settings and models
   are kept, as before.
+- sherpa-onnx stays below 2.0: that version loads Kokoro but produces no sound.
 - README corrected: release steps, file names, log path, how *Read selection* works.
 
 ## 3.0.1 — 2026-09-10
