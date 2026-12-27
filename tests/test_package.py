@@ -24,7 +24,7 @@ def test_versions_agree():
 
 def test_dependencies_agree_and_leave_out_sherpa_2():
     lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    required = {line for line in lines if line and not line.startswith("#")}
+    required = {line.replace('"', "'") for line in lines if line and not line.startswith("#")}
     block = re.search(r"^dependencies = \[\n(.*?)^\]", (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M | re.S)
     declared = {re.search(r"""["'](.+)["'],""", line).group(1) for line in block.group(1).splitlines()}
     assert declared == required
