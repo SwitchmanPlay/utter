@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.1.0 — 2026-12-25
+## 3.1.0 — 2026-12-27
 
 Bug-fix release: hotkeys on Russian and Ukrainian layouts, and a clipboard that survives *Read selection*.
 
